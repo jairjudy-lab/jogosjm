@@ -1,0 +1,6 @@
+{
+  "name": "JM DRUMS CHALLENGE",
+  "description": "Mostre que você domina as baquetas! Jogo musical interativo, bateria virtual, desafio rítmico e showroom digital exclusivo da JM DRUMS ABC.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
