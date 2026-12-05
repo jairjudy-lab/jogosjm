@@ -1,14 +1,15 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
-import { createServer as createViteServer } from 'vite';
+import type { ServerStore } from './server/securityHelpers.ts';
 import {
-  ServerStore,
   assertSafePublicHttpsUrl,
   checkRateLimit,
   hashPassword,
-  sanitizeSyncedCatalogItems,
+  isProductionEnvironment,
+  parseJsonCatalogFeedResponse,
   sanitizeText,
   signToken,
   validateRankingSubmission,
@@ -19,7 +20,7 @@ import {
 
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
 const DATA_DIR = path.resolve(ROOT_DIR, 'data');
 const DATA_FILE = path.resolve(DATA_DIR, 'store.json');
@@ -67,8 +68,12 @@ function readStore(): ServerStore {
 }
 
 function writeStore(store: ServerStore) {
-  ensureStoreDir();
-  fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2), 'utf8');
+  try {
+    ensureStoreDir();
+    fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('Could not persist store file:', err);
+  }
 }
 
 function getClientIp(req: Request): string {
@@ -112,6 +117,7 @@ async function startServer() {
       appData: store.appData,
       rankings: store.rankings.slice(0, 100),
       serverAvailable: true,
+      persistenceMode: 'file-local',
     });
   });
 
@@ -159,14 +165,27 @@ async function startServer() {
   app.get('/api/admin/status', (_req, res) => {
     const store = readStore();
     const envPass = (process.env.ADMIN_PASSCODE || '').trim();
-    const needsSetup = !envPass && !store.adminAuth;
-    res.json({ needsSetup, envConfigured: Boolean(envPass) });
+    const prod = isProductionEnvironment();
+    const adminLocked = prod && !envPass;
+    const needsSetup = !prod && !envPass && !store.adminAuth;
+    res.json({
+      needsSetup,
+      envConfigured: Boolean(envPass),
+      adminLocked,
+      persistenceMode: 'file-local',
+    });
   });
 
-  // One-time initial admin password claim when ADMIN_PASSCODE env var is unset
+  // One-time initial admin password claim (dev only when ADMIN_PASSCODE env var is unset)
   app.post('/api/admin/claim', (req, res) => {
     if (!checkRateLimit(`claim:${getClientIp(req)}`, 5, 15 * 60_000)) {
       res.status(429).json({ error: 'Muitas tentativas. Tente novamente mais tarde.' });
+      return;
+    }
+    if (isProductionEnvironment()) {
+      res.status(403).json({
+        error: 'Em produção, defina ADMIN_PASSCODE nas variáveis de ambiente para habilitar o Painel Administrativo.',
+      });
       return;
     }
     const envPass = (process.env.ADMIN_PASSCODE || '').trim();
@@ -196,13 +215,19 @@ async function startServer() {
       res.status(429).json({ error: 'Muitas tentativas de login. Aguarde 15 minutos.' });
       return;
     }
+    const envPass = (process.env.ADMIN_PASSCODE || '').trim();
+    if (isProductionEnvironment() && !envPass) {
+      res.status(503).json({
+        error: 'Acesso administrativo bloqueado em produção: configure ADMIN_PASSCODE nas variáveis de ambiente.',
+      });
+      return;
+    }
     const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
     if (!password) {
       res.status(400).json({ error: 'Informe a senha administrativa.' });
       return;
     }
 
-    const envPass = (process.env.ADMIN_PASSCODE || '').trim();
     if (envPass) {
       if (!verifyAdminPasscodeAgainstEnv(password)) {
         res.status(401).json({ error: 'Senha administrativa incorreta.' });
@@ -265,8 +290,7 @@ async function startServer() {
         res.status(502).json({ error: `O catálogo retornou status ${upstream.status}.` });
         return;
       }
-      const rawJson = (await upstream.json()) as unknown;
-      const products = sanitizeSyncedCatalogItems(rawJson);
+      const products = await parseJsonCatalogFeedResponse(upstream);
       if (products.length === 0) {
         res.status(422).json({ error: 'Nenhum produto válido encontrado no JSON informado.' });
         return;
@@ -294,6 +318,7 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

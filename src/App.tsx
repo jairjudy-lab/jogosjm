@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { RefreshCw, WifiOff } from 'lucide-react';
 import { drumEngine } from './audio/drumEngine';
 import { AdminView } from './components/AdminView';
 import { CatalogView, ShowroomView } from './components/CatalogAndShowroomView';
@@ -39,54 +40,72 @@ import {
   savePlayerProgress,
 } from './utils/securityAndStorage';
 
+type BackendStatus = 'checking' | 'online' | 'offline';
+type PersistenceMode = 'file-local' | 'ephemeral-tmp' | null;
+
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>('home');
   const [showIntro, setShowIntro] = useState(true);
   const [appData, setAppData] = useState<AppCatalogAndGameData>(() => loadLocalAppData());
   const [progress, setProgress] = useState<PlayerProgress>(() => loadPlayerProgress());
   const [rankings, setRankings] = useState<RankingEntry[]>(() => loadLocalRankings());
-  const [serverAvailable, setServerAvailable] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>('checking');
+  const [persistenceMode, setPersistenceMode] = useState<PersistenceMode>(null);
   const [activeChampionship, setActiveChampionship] = useState<Championship | null>(null);
   const shouldReduceMotion = useReducedMotion();
 
-  // Sync with backend if running full-stack server or Netlify Function
-  useEffect(() => {
-    let active = true;
-    const bootstrap = async () => {
-      try {
-        const res = await fetch('/api/bootstrap');
-        if (!res.ok) return;
-        const json = (await res.json()) as {
-          appData?: Partial<AppCatalogAndGameData> | null;
-          rankings?: RankingEntry[];
-          serverAvailable?: boolean;
-        };
-        if (!active) return;
-        if (json.serverAvailable) setServerAvailable(true);
-        if (json.appData) {
-          const def = getDefaultAppData();
-          const merged: AppCatalogAndGameData = {
-            ...def,
-            ...json.appData,
-            config: { ...def.config, ...(json.appData.config || {}) },
-            firebaseConfig: { ...def.firebaseConfig, ...(json.appData.firebaseConfig || {}) },
-          };
-          setAppData(merged);
-          saveLocalAppData(merged);
-        }
-        if (Array.isArray(json.rankings) && json.rankings.length > 0) {
-          setRankings(json.rankings);
-        }
-        void fetch('/api/stats/visit', { method: 'POST' });
-      } catch {
-        // Static/offline mode uses LocalStorage seamlessly
+  const serverAvailable = backendStatus === 'online';
+
+  const connectBackend = useCallback(async () => {
+    setBackendStatus('checking');
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 6000);
+    try {
+      const res = await fetch('/api/bootstrap', { signal: controller.signal });
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || !contentType.includes('application/json')) {
+        setBackendStatus('offline');
+        return;
       }
-    };
-    void bootstrap();
-    return () => {
-      active = false;
-    };
+      const json = (await res.json()) as {
+        appData?: Partial<AppCatalogAndGameData> | null;
+        rankings?: RankingEntry[];
+        serverAvailable?: boolean;
+        persistenceMode?: PersistenceMode;
+      };
+      if (!json.serverAvailable) {
+        setBackendStatus('offline');
+        return;
+      }
+      setBackendStatus('online');
+      setPersistenceMode(json.persistenceMode ?? null);
+
+      if (json.appData) {
+        const def = getDefaultAppData();
+        const merged: AppCatalogAndGameData = {
+          ...def,
+          ...json.appData,
+          config: { ...def.config, ...(json.appData.config || {}) },
+          firebaseConfig: { ...def.firebaseConfig, ...(json.appData.firebaseConfig || {}) },
+        };
+        setAppData(merged);
+        saveLocalAppData(merged);
+      }
+      if (Array.isArray(json.rankings) && json.rankings.length > 0) {
+        setRankings(json.rankings);
+      }
+      void fetch('/api/stats/visit', { method: 'POST' }).catch(() => {});
+    } catch {
+      setBackendStatus('offline');
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
   }, []);
+
+  // Fail-safe backend bootstrap (renders UI immediately even if backend is unavailable)
+  useEffect(() => {
+    void connectBackend();
+  }, [connectBackend]);
 
   // Load any custom drum samples registered by admin into Web Audio buffers
   useEffect(() => {
@@ -124,41 +143,46 @@ export default function App() {
       totalNotes?: number;
       difficulty?: DifficultyLevel;
     }) => {
-      const localEntry: RankingEntry = {
-        id: `rk-local-${Date.now()}`,
-        nickname: progress.nickname,
-        score: Math.round(payload.score),
-        mode: payload.mode,
-        detail: payload.detail,
-        accuracy: Math.round(payload.accuracy),
-        maxCombo: Math.round(payload.maxCombo),
-        stars: payload.stars,
-        championshipId: payload.championshipId,
-        createdAt: new Date().toISOString(),
-      };
-
-      const nextLocal = saveLocalRanking(localEntry);
-      setRankings(nextLocal);
-
-      if (serverAvailable) {
-        try {
-          const res = await fetch('/api/rankings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              nickname: progress.nickname,
-              ...payload,
-            }),
-          });
-          if (res.ok) {
-            const json = (await res.json()) as { rankings?: RankingEntry[] };
-            if (Array.isArray(json.rankings)) {
-              setRankings(json.rankings);
-            }
-          }
-        } catch {
-          // Keep local ranking
+      // Official championships & official rankings strictly require server validation
+      if (!serverAvailable) {
+        if (payload.mode === 'Campeonato') {
+          return;
         }
+        const localPracticeEntry: RankingEntry = {
+          id: `rk-local-${Date.now()}`,
+          nickname: progress.nickname,
+          score: Math.round(payload.score),
+          mode: payload.mode,
+          detail: `${payload.detail} · Prática Local`,
+          accuracy: Math.round(payload.accuracy),
+          maxCombo: Math.round(payload.maxCombo),
+          stars: payload.stars,
+          createdAt: new Date().toISOString(),
+          verifiedServer: false,
+        };
+        const nextLocal = saveLocalRanking(localPracticeEntry);
+        setRankings(nextLocal);
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/rankings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nickname: progress.nickname,
+            ...payload,
+          }),
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const json = (await res.json()) as { rankings?: RankingEntry[] };
+          if (Array.isArray(json.rankings)) {
+            setRankings(json.rankings);
+          }
+        }
+      } catch {
+        setBackendStatus('offline');
       }
     },
     [progress.nickname, serverAvailable]
@@ -265,10 +289,8 @@ export default function App() {
     next: AppCatalogAndGameData,
     adminToken: string | null
   ): Promise<boolean> => {
-    setAppData(next);
-    saveLocalAppData(next);
-
-    if (!serverAvailable || !adminToken) return !serverAvailable;
+    // Never confirm administrative persistence without active authenticated backend
+    if (!serverAvailable || !adminToken) return false;
     try {
       const res = await fetch('/api/admin/data', {
         method: 'PUT',
@@ -278,39 +300,36 @@ export default function App() {
         },
         body: JSON.stringify({ appData: next }),
       });
-      return res.ok;
+      if (!res.ok) return false;
+      setAppData(next);
+      saveLocalAppData(next);
+      return true;
     } catch {
       return false;
     }
   };
 
   const handleDeleteRanking = async (id: string, adminToken: string | null) => {
-    if (serverAvailable && adminToken) {
-      const res = await fetch(`/api/admin/rankings/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { rankings?: RankingEntry[] };
-        if (Array.isArray(json.rankings)) setRankings(json.rankings);
-        return;
-      }
+    if (!serverAvailable || !adminToken) return;
+    const res = await fetch(`/api/admin/rankings/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { rankings?: RankingEntry[] };
+      if (Array.isArray(json.rankings)) setRankings(json.rankings);
     }
-    setRankings((prev) => prev.filter((r) => r.id !== id));
   };
 
   const handleResetRankings = async (adminToken: string | null) => {
-    if (serverAvailable && adminToken) {
-      const res = await fetch('/api/admin/rankings/reset', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      if (res.ok) {
-        setRankings([]);
-        return;
-      }
+    if (!serverAvailable || !adminToken) return;
+    const res = await fetch('/api/admin/rankings/reset', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    if (res.ok) {
+      setRankings([]);
     }
-    setRankings([]);
   };
 
   const navigate = (view: AppView) => {
@@ -322,6 +341,7 @@ export default function App() {
   };
 
   const handleJoinChampionship = (champ: Championship) => {
+    if (!serverAvailable) return;
     setActiveChampionship(champ);
     setActiveView('rhythm');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -336,6 +356,27 @@ export default function App() {
       </AnimatePresence>
 
       <TopBar activeView={activeView} onNavigate={navigate} config={appData.config} />
+
+      {backendStatus === 'offline' && (
+        <div className="border-b border-amber-500/30 bg-amber-950/35 px-4 py-2.5 text-xs text-amber-200">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                Servidor temporariamente indisponível — modos locais ativos. Rankings oficiais, campeonatos e painel administrativo exigem conexão com o servidor.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void connectBackend()}
+              className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-medium flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Tentar novamente</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8">
         <AnimatePresence mode="wait">
@@ -448,6 +489,8 @@ export default function App() {
                 rankings={rankings}
                 progress={progress}
                 config={appData.config}
+                serverAvailable={serverAvailable}
+                onRetryConnection={() => void connectBackend()}
                 onJoinChampionship={handleJoinChampionship}
               />
             )}
@@ -458,6 +501,7 @@ export default function App() {
                 progress={progress}
                 config={appData.config}
                 serverAvailable={serverAvailable}
+                onRetryConnection={() => void connectBackend()}
               />
             )}
 
@@ -481,6 +525,7 @@ export default function App() {
                 appData={appData}
                 rankings={rankings}
                 serverAvailable={serverAvailable}
+                persistenceMode={persistenceMode}
                 onSaveAppData={handleSaveAdminData}
                 onDeleteRanking={handleDeleteRanking}
                 onResetRankings={handleResetRankings}

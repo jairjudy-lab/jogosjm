@@ -9,6 +9,8 @@ interface ChampionshipViewProps {
   rankings: RankingEntry[];
   progress: PlayerProgress;
   config: StoreConfig;
+  serverAvailable: boolean;
+  onRetryConnection: () => void;
   onJoinChampionship: (champ: Championship) => void;
 }
 
@@ -17,6 +19,8 @@ export const ChampionshipView: React.FC<ChampionshipViewProps> = ({
   rankings,
   progress,
   config,
+  serverAvailable,
+  onRetryConnection,
   onJoinChampionship,
 }) => {
   const activeList = useMemo(() => championships.filter((c) => c.active), [championships]);
@@ -227,15 +231,36 @@ export const ChampionshipView: React.FC<ChampionshipViewProps> = ({
                   </div>
                 )}
 
+                {!serverAvailable && (
+                  <div className="p-3.5 rounded-xl bg-amber-950/45 border border-amber-500/35 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Campeonatos oficiais exigem conexão validada com o servidor para registrar pontuações oficiais.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRetryConnection}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-100 font-medium cursor-pointer"
+                    >
+                      Reconectar
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-3 pt-2">
                   <button
                     type="button"
-                    disabled={!selectedChamp.active}
+                    disabled={!selectedChamp.active || !serverAvailable}
                     onClick={() => onJoinChampionship(selectedChamp)}
                     className="flex-1 min-w-[200px] py-3 px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] disabled:opacity-40 text-[#08080A] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    <span>{selectedChamp.active ? 'Jogar Rodada Oficial' : 'Torneio Encerrado'}</span>
+                    <span>
+                      {!serverAvailable
+                        ? 'Requer Servidor Online'
+                        : selectedChamp.active
+                          ? 'Jogar Rodada Oficial'
+                          : 'Torneio Encerrado'}
+                    </span>
                   </button>
 
                   <button

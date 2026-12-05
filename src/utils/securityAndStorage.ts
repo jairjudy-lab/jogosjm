@@ -110,20 +110,35 @@ export function getDefaultProgress(): PlayerProgress {
 }
 
 export function loadPlayerProgress(): PlayerProgress {
+  const def = getDefaultProgress();
   try {
     const raw = localStorage.getItem(PROGRESS_KEY);
-    if (!raw) return getDefaultProgress();
+    if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
+    if (!parsed || typeof parsed !== 'object') return def;
     const today = new Date().toISOString().slice(0, 10);
     const sameDay = parsed.lastActiveDate === today;
     return {
-      ...getDefaultProgress(),
+      ...def,
       ...parsed,
-      dailyProgress: sameDay ? (parsed.dailyProgress || {}) : {},
+      nickname: typeof parsed.nickname === 'string' && parsed.nickname.trim() ? parsed.nickname : def.nickname,
+      xp: typeof parsed.xp === 'number' && Number.isFinite(parsed.xp) ? parsed.xp : 0,
+      virtualPoints:
+        typeof parsed.virtualPoints === 'number' && Number.isFinite(parsed.virtualPoints)
+          ? parsed.virtualPoints
+          : 0,
+      unlockedDrumIds: Array.isArray(parsed.unlockedDrumIds) ? parsed.unlockedDrumIds : def.unlockedDrumIds,
+      unlockedBadges: Array.isArray(parsed.unlockedBadges) ? parsed.unlockedBadges : [],
+      personalRecords:
+        parsed.personalRecords && typeof parsed.personalRecords === 'object' ? parsed.personalRecords : {},
+      dailyProgress:
+        sameDay && parsed.dailyProgress && typeof parsed.dailyProgress === 'object'
+          ? parsed.dailyProgress
+          : {},
       lastActiveDate: today,
     };
   } catch {
-    return getDefaultProgress();
+    return def;
   }
 }
 
@@ -136,28 +151,40 @@ export function savePlayerProgress(progress: PlayerProgress): void {
 }
 
 export function loadLocalAppData(): AppCatalogAndGameData {
+  const def = getDefaultAppData();
   try {
     const raw = localStorage.getItem(LOCAL_DATA_KEY);
-    if (!raw) return getDefaultAppData();
+    if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<AppCatalogAndGameData>;
-    const def = getDefaultAppData();
+    if (!parsed || typeof parsed !== 'object') return def;
     return {
-      config: { ...def.config, ...(parsed.config || {}) },
-      drums: parsed.drums && parsed.drums.length > 0 ? parsed.drums : def.drums,
-      guessQuestions: parsed.guessQuestions && parsed.guessQuestions.length > 0 ? parsed.guessQuestions : def.guessQuestions,
-      quizQuestions: parsed.quizQuestions && parsed.quizQuestions.length > 0 ? parsed.quizQuestions : def.quizQuestions,
-      products: parsed.products && parsed.products.length > 0 ? parsed.products : def.products,
+      config: { ...def.config, ...(parsed.config && typeof parsed.config === 'object' ? parsed.config : {}) },
+      drums: Array.isArray(parsed.drums) && parsed.drums.length > 0 ? parsed.drums : def.drums,
+      guessQuestions:
+        Array.isArray(parsed.guessQuestions) && parsed.guessQuestions.length > 0
+          ? parsed.guessQuestions
+          : def.guessQuestions,
+      quizQuestions:
+        Array.isArray(parsed.quizQuestions) && parsed.quizQuestions.length > 0
+          ? parsed.quizQuestions
+          : def.quizQuestions,
+      products: Array.isArray(parsed.products) && parsed.products.length > 0 ? parsed.products : def.products,
       campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : def.campaigns,
-      challenges: parsed.challenges && parsed.challenges.length > 0 ? parsed.challenges : def.challenges,
+      challenges:
+        Array.isArray(parsed.challenges) && parsed.challenges.length > 0 ? parsed.challenges : def.challenges,
       championships:
-        parsed.championships && parsed.championships.length > 0
+        Array.isArray(parsed.championships) && parsed.championships.length > 0
           ? parsed.championships
           : def.championships,
-      customSamples: parsed.customSamples || {},
-      firebaseConfig: { ...def.firebaseConfig, ...(parsed.firebaseConfig || {}) },
+      customSamples:
+        parsed.customSamples && typeof parsed.customSamples === 'object' ? parsed.customSamples : {},
+      firebaseConfig: {
+        ...def.firebaseConfig,
+        ...(parsed.firebaseConfig && typeof parsed.firebaseConfig === 'object' ? parsed.firebaseConfig : {}),
+      },
     };
   } catch {
-    return getDefaultAppData();
+    return def;
   }
 }
 

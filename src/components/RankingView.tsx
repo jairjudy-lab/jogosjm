@@ -8,6 +8,7 @@ interface RankingViewProps {
   progress: PlayerProgress;
   config: StoreConfig;
   serverAvailable: boolean;
+  onRetryConnection?: () => void;
 }
 
 type PeriodFilter = 'Diário' | 'Semanal' | 'Mensal' | 'Geral';
@@ -17,6 +18,7 @@ export const RankingView: React.FC<RankingViewProps> = ({
   progress,
   config,
   serverAvailable,
+  onRetryConnection,
 }) => {
   const [period, setPeriod] = useState<PeriodFilter>('Geral');
   const [modeFilter, setModeFilter] = useState<'Todos' | RankingEntry['mode']>('Todos');
@@ -159,8 +161,19 @@ export const RankingView: React.FC<RankingViewProps> = ({
             Ranking de Bateristas
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Classificações por período {serverAvailable ? 'com validação no servidor' : 'salvas localmente'}.
+            {serverAvailable
+              ? 'Classificações oficiais por período com validação no servidor.'
+              : 'Exibindo pontuações de prática local (offline). Conecte-se ao servidor para o placar oficial.'}
           </p>
+          {!serverAvailable && onRetryConnection && (
+            <button
+              type="button"
+              onClick={onRetryConnection}
+              className="mt-2 px-3 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-xs text-amber-200 cursor-pointer"
+            >
+              Tentar conectar ao ranking oficial
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1 p-1 bg-[#14151A] rounded-lg border border-white/10">

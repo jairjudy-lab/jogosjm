@@ -43,6 +43,14 @@ export function getSessionSecret(): string {
   return processFallbackSecret;
 }
 
+export function isProductionEnvironment(): boolean {
+  return (
+    process.env.NETLIFY === 'true' ||
+    process.env.CONTEXT === 'production' ||
+    process.env.NODE_ENV === 'production'
+  );
+}
+
 export function hashPassword(password: string, salt?: string): AdminAuthRecord {
   const actualSalt = salt || crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, actualSalt, 64).toString('hex');
@@ -382,4 +390,29 @@ export function sanitizeSyncedCatalogItems(payload: unknown): Array<Record<strin
     });
   }
   return normalized;
+}
+
+export async function parseJsonCatalogFeedResponse(
+  upstream: globalThis.Response
+): Promise<Array<Record<string, unknown>>> {
+  const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('text/html')) {
+    throw new Error(
+      'A URL informada retornou uma página HTML em vez de dados JSON. Informe o endereço direto de um endpoint/arquivo JSON.'
+    );
+  }
+  if (ct && !ct.includes('json') && !ct.includes('text/plain')) {
+    throw new Error(`Formato incompatível retornado pelo catálogo (${ct}). Esperado JSON.`);
+  }
+  const rawText = await upstream.text();
+  if (rawText.length > 2_000_000) {
+    throw new Error('Arquivo JSON do catálogo excede o limite de 2 MB.');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error('Conteúdo retornado pela URL não é um JSON válido.');
+  }
+  return sanitizeSyncedCatalogItems(parsed);
 }

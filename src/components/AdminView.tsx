@@ -40,6 +40,7 @@ interface AdminViewProps {
   appData: AppCatalogAndGameData;
   rankings: RankingEntry[];
   serverAvailable: boolean;
+  persistenceMode: 'file-local' | 'ephemeral-tmp' | null;
   onSaveAppData: (next: AppCatalogAndGameData, adminToken: string | null) => Promise<boolean>;
   onDeleteRanking: (id: string, adminToken: string | null) => Promise<void>;
   onResetRankings: (adminToken: string | null) => Promise<void>;
@@ -60,12 +61,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   appData,
   rankings,
   serverAvailable,
+  persistenceMode,
   onSaveAppData,
   onDeleteRanking,
   onResetRankings,
 }) => {
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState<boolean>(false);
+  const [adminLocked, setAdminLocked] = useState<boolean>(false);
   const [statusLoading, setStatusLoading] = useState<boolean>(true);
   const [password, setPassword] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
@@ -162,9 +165,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
       }
       try {
         const res = await fetch('/api/admin/status');
-        if (res.ok) {
-          const json = (await res.json()) as { needsSetup: boolean };
-          if (active) setNeedsSetup(Boolean(json.needsSetup));
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const json = (await res.json()) as { needsSetup?: boolean; adminLocked?: boolean };
+          if (active) {
+            setNeedsSetup(Boolean(json.needsSetup));
+            setAdminLocked(Boolean(json.adminLocked));
+          }
         }
       } catch {
         // Ignore
@@ -330,11 +337,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {!serverAvailable && (
             <div className="p-3.5 rounded-lg bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 leading-relaxed">
-              Este aplicativo está rodando sem o servidor Node/Express ativo (modo estático). Para habilitar autenticação e gravação segura no servidor, execute com <code className="font-mono">npm run dev</code> ou <code className="font-mono">npm start</code> e defina <code className="font-mono">ADMIN_PASSCODE</code> nas variáveis de ambiente.
+              Servidor backend indisponível no momento. Para habilitar autenticação e gravação segura no servidor, certifique-se de que as funções `/api/*` ou o servidor Node estejam ativos e com <code className="font-mono">ADMIN_PASSCODE</code> configurado.
             </div>
           )}
 
-          {needsSetup ? (
+          {serverAvailable && adminLocked ? (
+            <div className="p-4 rounded-xl bg-red-950/40 border border-red-500/40 text-xs text-red-200 leading-relaxed space-y-2">
+              <p className="font-semibold text-white">Acesso administrativo bloqueado em produção</p>
+              <p>
+                Por segurança, a variável de ambiente <code className="font-mono text-[#FDE68A]">ADMIN_PASSCODE</code> (e <code className="font-mono text-[#FDE68A]">SESSION_SECRET</code>) deve ser configurada no painel do Netlify/servidor antes de liberar o acesso administrativo. A área pública do jogo continua operando normalmente.
+              </p>
+            </div>
+          ) : needsSetup ? (
             <form onSubmit={handleClaim} className="space-y-4">
               <p className="text-xs text-zinc-300 leading-relaxed">
                 Defina a senha inicial do administrador (ou configure <code className="font-mono text-[#FDE68A]">ADMIN_PASSCODE</code> no painel de Secrets). Esta configuração inicial é única.
@@ -484,8 +498,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Integração Opcional com Firebase & Publicação no Netlify
               </h2>
             </div>
+            {persistenceMode === 'ephemeral-tmp' && (
+              <div className="p-3.5 rounded-lg bg-amber-950/45 border border-amber-500/40 text-xs text-amber-200 leading-relaxed">
+                <strong>Aviso de Persistência Serverless (/tmp):</strong> No ambiente Netlify Functions padrão, alterações salvas em <code className="font-mono">/tmp</code> são temporárias e podem ser reiniciadas em novos cold starts. Para persistência definitiva multi-instância de rankings, campeonatos, imagens e catálogo, conecte um banco externo (como Firebase/Firestore ou Postgres).
+              </div>
+            )}
             <p className="text-xs text-zinc-300 leading-relaxed">
-              O projeto já opera localmente e com servidor Express validado. Caso deseje sincronizar rankings ou coleções em nuvem com o Firebase do seu projeto, preencha as credenciais públicas Web do Firebase abaixo ou utilize o arquivo <code className="font-mono text-[#FDE68A]">netlify.toml</code> incluído na raiz para publicar com <code className="font-mono text-[#FDE68A]">npm run build</code>.
+              O projeto opera com API validada em servidor Express ou Netlify Functions (<code className="font-mono text-[#FDE68A]">netlify.toml</code> + <code className="font-mono text-[#FDE68A]">netlify/functions/api.ts</code>). Configure abaixo as credenciais Web do Firebase caso deseje preparar a integração em nuvem.
             </p>
             <div className="grid sm:grid-cols-2 gap-3 text-xs">
               <input
@@ -936,7 +955,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </h3>
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              Informe a URL de feed JSON público (HTTPS) do catálogo da JM DRUMS ABC para sincronizar instrumentos reais preservando fotografias, marcas e especificações originais.
+              Informe a URL direta de um endpoint ou arquivo <strong>JSON público (HTTPS)</strong> do catálogo (não use a URL da página HTML inicial). O servidor valida HTTPS/JSON e preserva fotografias, marcas e especificações originais sem inventar preços.
             </p>
             <div className="flex flex-wrap gap-2">
               <input
